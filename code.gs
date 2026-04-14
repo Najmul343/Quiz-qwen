@@ -883,7 +883,7 @@ function createTestFromSidebar(params) {
     instructions: params.instructions || [],
     questions: params.questions,
     createdAt: new Date().toISOString(),
-    status: 'active'
+    status: 'Active'
   };
 
   // Store test JSON directly in the spreadsheet (hidden sheet).
