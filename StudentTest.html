@@ -19,7 +19,7 @@ function buildStudentTestHtml(testData, testId) {
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -95,13 +95,14 @@ input, select, textarea { font-size: 16px !important; }
   - After test (result screen): lightbox allowed for review
   - Images use native lazy loading + smooth reveal
   - Expandable inline: tapping a question image expands it in place
+  - Pinch-to-zoom supported on expanded images
 */
 
 /* Inline expandable image container */
 .img-container {
   margin: 10px 0;
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow: visible;
   background: var(--gray-100);
   position: relative;
 }
@@ -113,8 +114,9 @@ input, select, textarea { font-size: 16px !important; }
   object-fit: contain;
   background: var(--gray-100);
   border-radius: var(--radius-md);
-  transition: max-height 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
+  transition: max-height 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, transform 0.2s ease;
   opacity: 0;
+  transform-origin: center top;
 }
 
 /* Normal (collapsed) state for question images */
@@ -125,8 +127,16 @@ input, select, textarea { font-size: 16px !important; }
 
 /* Expanded state */
 .q-img.expanded {
-  max-height: 80vh;
+  max-height: none;
   cursor: zoom-out;
+}
+
+/* Zoomed state (for pinch zoom) */
+.q-img.zoomed {
+  cursor: grab;
+}
+.q-img.zoomed:active {
+  cursor: grabbing;
 }
 
 /* Option images — smaller, no expand needed */
@@ -1020,7 +1030,7 @@ input, select, textarea { font-size: 16px !important; }
   if (m) m.remove();
   var nm = document.createElement('meta');
   nm.name = 'viewport';
-  nm.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
+  nm.content = 'width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover';
   document.head.insertBefore(nm, document.head.firstChild);
 })();
 
@@ -1215,6 +1225,8 @@ function onImgError(id) {
 }
 
 /* Inline expand/collapse question image — no overlay */
+var _imgZoomState = {}; /* { id: { scale, x, y, isPinching } } */
+
 function toggleImgExpand(id) {
   var img = document.getElementById(id);
   var container = document.getElementById('c_' + id);
@@ -1226,6 +1238,8 @@ function toggleImgExpand(id) {
     img.classList.remove('expanded');
     container.classList.remove('expanded');
     if (hintText) hintText.textContent = 'Tap to expand';
+    /* Reset zoom state when collapsing */
+    resetImageZoom(id);
   } else {
     img.classList.add('expanded');
     container.classList.add('expanded');
@@ -1234,6 +1248,115 @@ function toggleImgExpand(id) {
     setTimeout(function() {
       container.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }, 50);
+  }
+}
+
+/* ================================================================
+   PINCH TO ZOOM for expanded images
+   ================================================================ */
+function initImagePinchZoom() {
+  var activeImg = null;
+  var initialDistance = 0;
+  var initialScale = 1;
+
+  function getDistance(touches) {
+    var dx = touches[0].clientX - touches[1].clientX;
+    var dy = touches[0].clientY - touches[1].clientY;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function getCenter(touches, img) {
+    var rect = img.getBoundingClientRect();
+    return {
+      x: ((touches[0].clientX + touches[1].clientX) / 2 - rect.left),
+      y: ((touches[0].clientY + touches[1].clientY) / 2 - rect.top)
+    };
+  }
+
+  document.addEventListener('touchstart', function(e) {
+    if (e.touches.length === 2) {
+      var img = e.target;
+      if (!img.classList.contains('q-img') || !img.classList.contains('expanded')) return;
+      
+      activeImg = img;
+      initialDistance = getDistance(e.touches);
+      var state = _imgZoomState[img.id] || { scale: 1, x: 0, y: 0 };
+      initialScale = state.scale || 1;
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  document.addEventListener('touchmove', function(e) {
+    if (!activeImg || e.touches.length !== 2) return;
+    
+    var distance = getDistance(e.touches);
+    var scale = initialScale * (distance / initialDistance);
+    scale = Math.min(Math.max(scale, 1), 4); /* Limit zoom between 1x and 4x */
+    
+    var center = getCenter(e.touches, activeImg);
+    
+    activeImg.style.transformOrigin = center.x + 'px ' + center.y + 'px';
+    activeImg.style.transform = 'scale(' + scale + ')';
+    activeImg.classList.add('zoomed');
+    
+    _imgZoomState[activeImg.id] = { scale: scale, x: center.x, y: center.y };
+    e.preventDefault();
+  }, { passive: false });
+
+  document.addEventListener('touchend', function(e) {
+    if (activeImg && e.touches.length < 2) {
+      var state = _imgZoomState[activeImg.id];
+      if (state && state.scale <= 1.1) {
+        /* Zoom out if scale is too small */
+        activeImg.style.transform = '';
+        activeImg.style.transformOrigin = 'center top';
+        activeImg.classList.remove('zoomed');
+        _imgZoomState[activeImg.id] = { scale: 1, x: 0, y: 0 };
+      }
+      activeImg = null;
+    }
+  }, { passive: true });
+
+  /* Double-tap to zoom */
+  var lastTap = 0;
+  document.addEventListener('touchend', function(e) {
+    var img = e.target;
+    if (!img.classList.contains('q-img') || !img.classList.contains('expanded')) return;
+    
+    var currentTime = new Date().getTime();
+    var tapLength = currentTime - lastTap;
+    if (tapLength < 300 && tapLength > 0) {
+      var state = _imgZoomState[img.id] || { scale: 1 };
+      if (state.scale > 1) {
+        /* Zoom out */
+        img.style.transform = '';
+        img.style.transformOrigin = 'center top';
+        img.classList.remove('zoomed');
+        _imgZoomState[img.id] = { scale: 1, x: 0, y: 0 };
+      } else {
+        /* Zoom in to 2x */
+        var rect = img.getBoundingClientRect();
+        var touch = e.changedTouches[0];
+        var x = touch.clientX - rect.left;
+        var y = touch.clientY - rect.top;
+        img.style.transformOrigin = x + 'px ' + y + 'px';
+        img.style.transform = 'scale(2)';
+        img.classList.add('zoomed');
+        _imgZoomState[img.id] = { scale: 2, x: x, y: y };
+      }
+      e.preventDefault();
+    }
+    lastTap = currentTime;
+  }, { passive: false });
+}
+
+function resetImageZoom(id) {
+  var img = document.getElementById(id);
+  if (img) {
+    img.style.transform = '';
+    img.style.transformOrigin = 'center top';
+    img.classList.remove('zoomed');
+    _imgZoomState[id] = { scale: 1, x: 0, y: 0 };
   }
 }
 
@@ -1878,9 +2001,14 @@ function attachEventListeners() {
     /* Reset any expanded images on orientation change */
     document.querySelectorAll('.q-img.expanded').forEach(function(img) {
       img.classList.remove('expanded');
+      img.classList.remove('zoomed');
+      img.style.transform = '';
+      img.style.transformOrigin = 'center top';
       var c = img.closest('.img-container');
       if (c) c.classList.remove('expanded');
     });
+    /* Reset zoom state */
+    _imgZoomState = {};
   });
 }
 
@@ -1889,6 +2017,7 @@ function attachEventListeners() {
    ================================================================ */
 initWelcomeScreen();
 initLightbox();
+initImagePinchZoom();
 setupFullscreenGuard();
 attachEventListeners();
 enforceMobileLayout();
