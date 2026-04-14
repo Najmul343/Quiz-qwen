@@ -117,6 +117,9 @@ input, select, textarea { font-size: 16px !important; }
   transition: max-height 0.35s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease, transform 0.2s ease;
   opacity: 0;
   transform-origin: center top;
+  touch-action: pinch-zoom;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* Normal (collapsed) state for question images */
@@ -1115,6 +1118,7 @@ function convertDriveUrl(url) {
   url = url.trim();
   if (url.indexOf('drive.google.com/thumbnail') !== -1) return url;
   var id = getDriveId(url);
+  /* Use w1200 for best quality on retina displays, Google CDN auto-serves appropriate size */
   return id
     ? 'https://drive.google.com/thumbnail?id=' + id + '&sz=w1200'
     : url;
@@ -1150,7 +1154,6 @@ function makeQuestionImg(url) {
            'src="' + escHtml(src) + '" ' +
            'alt="Question image" ' +
            'loading="lazy" ' +
-           'style="pointer-events:none;" ' +
            'onload="onImgLoad(\'' + id + '\')" ' +
            'onerror="onImgError(\'' + id + '\')" />' +
       '<div class="img-expand-hint" id="h_' + id + '" onclick="toggleImgExpand(\'' + id + '\')">' +
@@ -1177,7 +1180,6 @@ function makeOptionImg(url) {
            'src="' + escHtml(src) + '" ' +
            'alt="Option image" ' +
            'loading="lazy" ' +
-           'style="pointer-events:none;" ' +
            'onload="onImgLoad(\'' + id + '\')" ' +
            'onerror="onImgError(\'' + id + '\')" />' +
     '</div>'
@@ -1198,7 +1200,7 @@ function makeReviewImg(url, cssClass) {
            'src="' + escHtml(src) + '" ' +
            'alt="Image" ' +
            'loading="lazy" ' +
-           'style="pointer-events:none;max-height:200px;opacity:0;transition:opacity 0.2s;" ' +
+           'style="max-height:200px;opacity:0;transition:opacity 0.2s;" ' +
            'onload="onImgLoad(\'' + id + '\')" ' +
            'onerror="onImgError(\'' + id + '\')" />' +
       '<div style="text-align:center;font-size:10px;color:#2563eb;padding:4px;background:rgba(37,99,235,0.07);">🔍 Tap to zoom</div>' +
@@ -1317,15 +1319,16 @@ function initImagePinchZoom() {
     }
   }, { passive: true });
 
-  /* Double-tap to zoom */
+  /* Double-tap to zoom on expanded images */
   var lastTap = 0;
+  var lastTarget = null;
   document.addEventListener('touchend', function(e) {
     var img = e.target;
     if (!img.classList.contains('q-img') || !img.classList.contains('expanded')) return;
     
     var currentTime = new Date().getTime();
     var tapLength = currentTime - lastTap;
-    if (tapLength < 300 && tapLength > 0) {
+    if (tapLength < 300 && tapLength > 0 && img === lastTarget) {
       var state = _imgZoomState[img.id] || { scale: 1 };
       if (state.scale > 1) {
         /* Zoom out */
@@ -1347,6 +1350,7 @@ function initImagePinchZoom() {
       e.preventDefault();
     }
     lastTap = currentTime;
+    lastTarget = img;
   }, { passive: false });
 }
 
@@ -1841,6 +1845,8 @@ function showScreen(id) {
   el.classList.add('active');
   if (id === 'testScreen') el.style.flexDirection = 'column';
   window.scrollTo(0,0);
+  /* Re-enforce mobile layout after screen change */
+  setTimeout(enforceMobileLayout, 50);
 }
 
 /* ================================================================
